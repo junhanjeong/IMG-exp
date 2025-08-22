@@ -4,7 +4,14 @@ import torch
 import torch.nn as nn
 from tqdm import tqdm
 from model.IMGNet import IMGNet,IMGNet4VLM, build_optimizer_and_scheduler
-from util.data_util import load_i3d_video_features,load_internvideo_features,load_video_clip_sf_features, save_json, load_json, load_audio_features,fix_json
+from util.data_util import (
+    load_i3d_video_features,
+    load_internvideo_features,
+    load_video_clip_sf_features,
+    save_json,
+    load_json,
+    generate_random_audio_from_visual,
+)
 from util.data_gen import gen_or_load_dataset
 from util.data_gen_iv2 import gen_or_load_dataset_iv2
 from util.data_loader import get_train_loader, get_test_loader
@@ -68,38 +75,35 @@ if configs.task == 'charades' or configs.task == 'charadesAM':
     configs.tmp = 3
     configs.max_pos_len=128
     configs.our_loss_th = 0.2
-    audio_features = load_audio_features(os.path.join(configs.data_root, 'features', 'charades', 'audio'), None, mode='PANN')
+    # 오디오 로딩 제거. 비디오만 로드 후 노이즈 오디오 생성
     if configs.visual_features=="i3d":
         configs.video_feature_dim = 1024
         visual_feature_path=os.path.join(configs.data_root, 'features', 'charades', 'i3d_video')
-        visual_features,audio_features = load_i3d_video_features(visual_feature_path, configs.max_pos_len,audio_features)
-        new_json,old_json = fix_json(
-            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_i3d_v.json'),
-            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_a.json')
-        )
+        visual_features = load_i3d_video_features(visual_feature_path, configs.max_pos_len)
+        # 오디오 shape 교차정렬 제거: 비디오 shape만 사용
+        new_json = load_json(os.path.join(configs.data_root, 'features', 'charades','feature_shapes_i3d_v.json'))
+        old_json = new_json
     elif configs.visual_features=="iv2":
         configs.max_pos_len=64
         configs.video_feature_dim = 768
         configs.text_feature_dim = 4096
         visual_feature_path=os.path.join(configs.data_root, 'features', 'charades', 'iv2_features')
-        visual_features,audio_features,text_features = load_internvideo_features(visual_feature_path, configs.max_pos_len,audio_features)
-        new_json,old_json = fix_json(
-            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_iv2_v.json'),
-            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_a.json')
-        )
+        visual_features,text_features = load_internvideo_features(visual_feature_path, configs.max_pos_len)
+        new_json = load_json(os.path.join(configs.data_root, 'features', 'charades','feature_shapes_iv2_v.json'))
+        old_json = new_json
     elif configs.visual_features=="clip+sf":
         configs.video_feature_dim = 2816
         configs.text_feature_dim = 512
         visual_feature_path=os.path.join(configs.data_root, 'features', 'charades', 'clip_features')
-        visual_features,audio_features,text_features = load_video_clip_sf_features(visual_feature_path, configs.max_pos_len,audio_features)
-        new_json,old_json = fix_json(
-            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_clip_v.json'),
-            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_a.json')
-        )
+        visual_features,text_features = load_video_clip_sf_features(visual_feature_path, configs.max_pos_len)
+        new_json = load_json(os.path.join(configs.data_root, 'features', 'charades','feature_shapes_clip_v.json'))
+        old_json = new_json
         
         
     configs.max_pos_len_a = int(configs.max_pos_len*2)
     configs.audio_feature_dim = 2048
+    # 비디오 길이에 맞춘 가우시안 노이즈 오디오 생성
+    audio_features = generate_random_audio_from_visual(visual_features, configs.audio_feature_dim, seed=configs.seed)
 
 
 else:
@@ -107,15 +111,12 @@ else:
     configs.video_feature_dim = 1024
     configs.tmp = 2
     configs.our_loss_th=0.1
-    audio_features = load_audio_features(os.path.join(configs.data_root, 'features', configs.task, 'audio', 'VGGish.pickle'), None ,mode='VGGish')
     if configs.visual_features=="i3d":
         configs.video_feature_dim = 1024
         visual_feature_path=os.path.join(configs.data_root, 'features', 'activitynet', 'i3d_video')
-        visual_features,audio_features = load_i3d_video_features(visual_feature_path, configs.max_pos_len,audio_features)
-        new_json,old_json = fix_json(
-            os.path.join(configs.data_root, 'features', 'activitynet','feature_shapes_i3d_v.json'),
-            os.path.join(configs.data_root, 'features', 'activitynet','feature_shapes_a.json')
-        )
+        visual_features = load_i3d_video_features(visual_feature_path, configs.max_pos_len)
+        new_json = load_json(os.path.join(configs.data_root, 'features', 'activitynet','feature_shapes_i3d_v.json'))
+        old_json = new_json
     # elif configs.visual_features=="iv2":
     #     configs.video_feature_dim = 3200
     #     configs.text_feature_dim = 4096
@@ -131,6 +132,8 @@ else:
     # VGGish audio features
     configs.max_pos_len_a = int(128/1.8)
     configs.audio_feature_dim = 128
+    # 비디오 길이에 맞춘 가우시안 노이즈 오디오 생성
+    audio_features = generate_random_audio_from_visual(visual_features, configs.audio_feature_dim, seed=configs.seed)
    
 
 

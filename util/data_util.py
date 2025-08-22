@@ -57,7 +57,7 @@ def save_pickle(data, filename):
         pickle.dump(data, handle, protocol=pickle.HIGHEST_PROTOCOL)
 
 
-def load_video_features(root, max_position_length,audio_feature):
+def load_video_features(root, max_position_length, audio_feature):
     video_features = dict()
     vid_list=[]
     filenames = glob.glob(os.path.join(root, "*.npy"))
@@ -71,26 +71,26 @@ def load_video_features(root, max_position_length,audio_feature):
             if video_id in audio_feature:
                 audio_feature[video_id]=rescale(audio_feature[video_id],new_feature)
             video_features[video_id] = new_feature
-    return video_features,audio_feature # ['id': (numpy)feature]
+    return video_features, audio_feature  # ['id': (numpy)feature]
 
 
-def load_i3d_video_features(root, max_position_length,audio_feature):
+def load_i3d_video_features(root, max_position_length):
+    """I3D 비디오 feature만 로드하여 샘플링해서 반환한다.
+    기존 오디오 정렬 로직은 제거한다.
+    """
     video_features = dict()
-    vid_list=[]
     filenames = glob.glob(os.path.join(root, "*.npy"))
     for filename in tqdm(filenames, total=len(filenames), desc="load video features"):
-        video_id = filename.split("/")[-1].split(".")[0]
+        video_id = os.path.basename(filename).split(".")[0]
         feature = np.load(filename)
         if max_position_length is None:
             video_features[video_id] = feature
         else:
             new_feature = visual_feature_sampling(feature, max_num_clips=max_position_length)
-            if video_id in audio_feature:
-                audio_feature[video_id]=rescale(audio_feature[video_id],new_feature)
             video_features[video_id] = new_feature
-    return video_features,audio_feature # ['id': (numpy)feature]
+    return video_features
 
-def load_video_clip_sf_features(root, max_position_length,audio_feature):
+def load_video_clip_sf_features(root, max_position_length):
     sf_features = dict()
     sf="slowfast_features"
     sf_file=os.listdir(os.path.join(root,sf))
@@ -108,11 +108,7 @@ def load_video_clip_sf_features(root, max_position_length,audio_feature):
         new_feature = visual_feature_sampling(feature, max_num_clips=max_position_length)
         sf_features[video_id]=rescale(sf_features[video_id],new_feature)
         new_feature = np.concatenate((sf_features[video_id],new_feature),axis=-1)
-        if video_id in audio_feature:
-            audio_feature[video_id]=rescale(audio_feature[video_id],new_feature)
-            video_features[video_id] = new_feature
-        else:
-            print("missing",video_id)
+        video_features[video_id] = new_feature
         
 
     text_features = dict()
@@ -123,39 +119,37 @@ def load_video_clip_sf_features(root, max_position_length,audio_feature):
         feature = np.load(filename)
         text_features[video_id] = feature
 
-    return video_features,audio_feature,text_features 
+    return video_features, text_features
 
-def load_internvideo_features(root, max_position_length,audio_feature):
+def load_internvideo_features(root, max_position_length):
+    """InternVideo 비디오 feature와 텍스트 feature만 로드한다."""
     video_features = dict()
 
-    filenames = os.listdir(os.path.join(root,"visual_features_6b"))
+    filenames = os.listdir(os.path.join(root, "visual_features_6b"))
     for filename in tqdm(filenames, total=len(filenames), desc="load video features"):
-        filename = os.path.join(root,"visual_features_6b",filename)
-        video_id = filename.split("/")[-1].split(".")[0]
+        filename = os.path.join(root, "visual_features_6b", filename)
+        video_id = os.path.basename(filename).split(".")[0]
         feature = torch.load(filename).numpy()
         if max_position_length is None:
             video_features[video_id] = feature
         else:
             new_feature = visual_feature_sampling(feature, max_num_clips=max_position_length)
-            if video_id in audio_feature:
-                audio_feature[video_id]=rescale(audio_feature[video_id],new_feature)
-            else:
-                print("missing",video_id)
             video_features[video_id] = new_feature
 
     text_features = dict()
-    fl = os.listdir(os.path.join(root,'llama2_txt'))
+    fl = os.listdir(os.path.join(root, 'llama2_txt'))
     for filename in tqdm(fl, total=len(fl), desc="load llama2 text features"):
-        filename = os.path.join(root,"llama2_txt",filename)
-        tid = filename.split("/")[-1].split(".")[0]
-        tid = tid[:3]+"_"+tid[3:]
+        filename = os.path.join(root, "llama2_txt", filename)
+        tid = os.path.basename(filename).split(".")[0]
+        tid = tid[:3] + "_" + tid[3:]
         feature = torch.load(filename).numpy()
-        text_features[tid]=feature
+        text_features[tid] = feature
 
-    return video_features,audio_feature,text_features 
+    return video_features, text_features
 
 
 def load_audio_features(root, max_position_length, mode):
+    """이전 호환을 위해 남겨두지만, 현재 분기에서는 사용하지 않음."""
     if mode == 'VGGish':
         return load_audio_features_VGGish(root, max_position_length)
     else:
@@ -200,7 +194,6 @@ def load_audio_features_VGGish(root, max_position_length):
             new_feature = visual_feature_sampling(audio_features[k], max_num_clips=max_position_length)
             audio_features[k] = new_feature
         return audio_features
-    
 def visual_feature_sampling(visual_feature, max_num_clips):
     num_clips = visual_feature.shape[0]
     if num_clips <= max_num_clips:
@@ -218,6 +211,23 @@ def visual_feature_sampling(visual_feature, max_num_clips):
             new_visual_feature.append(visual_feature[s_idx])
     new_visual_feature = np.asarray(new_visual_feature)
     return new_visual_feature
+
+
+def generate_random_audio_from_visual(visual_features, audio_dim, seed=None):
+    """비디오 feature의 타임스텝 길이에 맞춘 가우시안 random noise 오디오를 생성한다.
+    - visual_features: dict[vid] -> np.ndarray [T_v, D_v]
+    - audio_dim: 생성할 오디오 feature 차원
+    - seed: 재현성을 위한 시드 (옵션)
+    반환: dict[vid] -> np.ndarray [T_v, audio_dim]
+    """
+    rng = np.random.RandomState(seed) if seed is not None else np.random
+    audio_features = {}
+    for vid, vfeat in visual_features.items():
+        if vfeat is None:
+            continue
+        T = vfeat.shape[0]
+        audio_features[vid] = rng.normal(loc=0.0, scale=1.0, size=(T, audio_dim)).astype(np.float32)
+    return audio_features
 
 
 def compute_overlap(pred, gt):
