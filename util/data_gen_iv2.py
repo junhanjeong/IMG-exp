@@ -223,14 +223,14 @@ def dataset_gen(data, vfeat_lens, word_dict, char_dict, max_pos_len, scope):
 def gen_or_load_dataset_iv2(configs,new_json,old_json):
     if not os.path.exists(configs.save_dir):
         os.makedirs(configs.save_dir)
-    data_dir = os.path.join('data', 'dataset', configs.task)
+    data_dir = os.path.join(configs.data_root, 'dataset', configs.task)
     if configs.task=="charadesAM":
-        data_dir = os.path.join('data', 'dataset', 'charades')
+        data_dir = os.path.join(configs.data_root, 'dataset', 'charades')
     
     if configs.task == 'charades' or configs.task =='charadesAM':
-        feature_dir = os.path.join('data', 'features', 'charades', 'i3d_video')
+        feature_dir = os.path.join(configs.data_root, 'features', 'charades', 'i3d_video')
     else:
-        feature_dir = os.path.join('data', 'features', 'charades', 'c3d_video')
+        feature_dir = os.path.join(configs.data_root, 'features', 'charades', 'c3d_video')
     
     if configs.suffix is None:
         save_path = os.path.join(configs.save_dir, '_'.join([configs.task,configs.visual_features,str(configs.max_pos_len)]) +'.pkl')
@@ -240,7 +240,7 @@ def gen_or_load_dataset_iv2(configs,new_json,old_json):
         dataset = load_pickle(save_path)
         return dataset
     
-    emb_path = os.path.join('data', 'features', 'glove.840B.300d.txt')
+    emb_path = os.path.join(configs.data_root, 'features', 'glove.840B.300d.txt')
     # load video feature length
     vfeat_lens=new_json
     # old_vfeat_lens=old_json

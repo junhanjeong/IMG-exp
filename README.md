@@ -12,6 +12,7 @@ You can find our pre-print paper from [arxiv](https://arxiv.org/abs/2508.04273).
 
 * [Environments](#Set-up-the-Environment)
 * [Data](#Data-Preparation)
+* [Data Root](#Data-Root-설정)
 * [Training](#Training)
 * [Inference](#Inference)
 * [Acknowledgement](#Acknowledgement)
@@ -96,6 +97,17 @@ Download [here](https://mega.nz/folder/gv93jDSI#U9Qf1ZuKdP8cIJj5sdK0bw) to get A
 ```
 
 
+## Data Root 설정
+
+- 기본값: `/raid/mailab/data` (config 인자 `--data_root`로 변경 가능)
+- 요구 구조: 위의 디렉토리 트리를 `data_root` 하위에 그대로 배치하세요.
+- 예시 실행:
+  - 기본값 사용: `python main.py --task charadesAM --visual_features i3d`
+  - 절대 경로 지정: `python main.py --task activitynet --visual_features i3d --data_root /raid/mailab/data`
+  - 로컬 `./data` 사용: `python main.py --task charades --visual_features clip+sf --data_root $(pwd)/data`
+
+변경점 요약: 기존에는 현재 폴더의 `data/`가 고정이었으나, 이제 모든 데이터 접근(예: `features/`, `dataset/`, GloVe, 오디오/비디오 피처)이 `--data_root`를 기준으로 동작합니다.
+
 
 ## Training
 
@@ -123,4 +135,3 @@ This work was supported by the Pioneer and Leading Goose R\&D Program of Zhejian
 ## Citation
 
 If you find IMG useful for your project or research, welcome to 🌟 this repo.
-

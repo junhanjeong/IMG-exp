@@ -26,6 +26,7 @@ parser.add_argument("--save_predictions",type=str,default=None,help='the path to
 
 # data parameters
 parser.add_argument('--save_dir', type=str, default='datasets', help='path to save processed dataset')
+parser.add_argument('--data_root', type=str, default='/raid/mailab/data', help='root directory for data (features/dataset)')
 parser.add_argument('--task', type=str, default='charadesAM', help='target task, [charades|activitynet|charadesAM]')
 # predict clips are cut by visual
 parser.add_argument('--max_pos_len', type=int, default=128, help='maximal position sequence length allowed for Visual, 128 for c3d, 128*3 for VGG')
@@ -75,25 +76,34 @@ if configs.task == 'charades' or configs.task == 'charadesAM':
     configs.tmp = 3
     configs.max_pos_len=128
     configs.our_loss_th = 0.2
-    audio_features = load_audio_features(os.path.join('data', 'features', 'charades', "audio"), None, mode='PANN')
+    audio_features = load_audio_features(os.path.join(configs.data_root, 'features', 'charades', 'audio'), None, mode='PANN')
     if configs.visual_features=="i3d":
         configs.video_feature_dim = 1024
-        visual_feature_path="data/features/charades/i3d_video"
+        visual_feature_path=os.path.join(configs.data_root, 'features', 'charades', 'i3d_video')
         visual_features,audio_features = load_i3d_video_features(visual_feature_path, configs.max_pos_len,audio_features)
-        new_json,old_json = fix_json(os.path.join('data', 'features', 'charades',"feature_shapes_i3d_v.json"),os.path.join('data', 'features', 'charades',"feature_shapes_a.json"))
+        new_json,old_json = fix_json(
+            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_i3d_v.json'),
+            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_a.json')
+        )
     elif configs.visual_features=="iv2":
         configs.max_pos_len=64
         configs.video_feature_dim = 768
         configs.text_feature_dim = 4096
-        visual_feature_path="data/features/charades/iv2_features"
+        visual_feature_path=os.path.join(configs.data_root, 'features', 'charades', 'iv2_features')
         visual_features,audio_features,text_features = load_internvideo_features(visual_feature_path, configs.max_pos_len,audio_features)
-        new_json,old_json = fix_json(os.path.join('data', 'features', 'charades',"feature_shapes_iv2_v.json"),os.path.join('data', 'features', 'charades',"feature_shapes_a.json"))
+        new_json,old_json = fix_json(
+            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_iv2_v.json'),
+            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_a.json')
+        )
     elif configs.visual_features=="clip+sf":
         configs.video_feature_dim = 2816
         configs.text_feature_dim = 512
-        visual_feature_path="data/features/charades/clip_features"
+        visual_feature_path=os.path.join(configs.data_root, 'features', 'charades', 'clip_features')
         visual_features,audio_features,text_features = load_video_clip_sf_features(visual_feature_path, configs.max_pos_len,audio_features)
-        new_json,old_json = fix_json(os.path.join('data', 'features', 'charades',"feature_shapes_clip_v.json"),os.path.join('data', 'features', 'charades',"feature_shapes_a.json"))
+        new_json,old_json = fix_json(
+            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_clip_v.json'),
+            os.path.join(configs.data_root, 'features', 'charades','feature_shapes_a.json')
+        )
         
         
     configs.max_pos_len_a = int(configs.max_pos_len*2)
@@ -105,12 +115,15 @@ else:
     configs.video_feature_dim = 1024
     configs.tmp = 2
     configs.our_loss_th=0.1
-    audio_features = load_audio_features(os.path.join('data', 'features', configs.task, "audio/VGGish.pickle"), None ,mode='VGGish')
+    audio_features = load_audio_features(os.path.join(configs.data_root, 'features', configs.task, 'audio', 'VGGish.pickle'), None ,mode='VGGish')
     if configs.visual_features=="i3d":
         configs.video_feature_dim = 1024
-        visual_feature_path="data/features/activitynet/i3d_video"
+        visual_feature_path=os.path.join(configs.data_root, 'features', 'activitynet', 'i3d_video')
         visual_features,audio_features = load_i3d_video_features(visual_feature_path, configs.max_pos_len,audio_features)
-        new_json,old_json = fix_json(os.path.join('data', 'features', 'activitynet',"feature_shapes_i3d_v.json"),os.path.join('data', 'features', 'activitynet',"feature_shapes_a.json"))
+        new_json,old_json = fix_json(
+            os.path.join(configs.data_root, 'features', 'activitynet','feature_shapes_i3d_v.json'),
+            os.path.join(configs.data_root, 'features', 'activitynet','feature_shapes_a.json')
+        )
     # elif configs.visual_features=="iv2":
     #     configs.video_feature_dim = 3200
     #     configs.text_feature_dim = 4096
