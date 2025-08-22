@@ -1,0 +1,22 @@
+data/activitynet.rar
+data/features
+
+# Byte-compiled / cache files
+__pycache__/
+*.pyc
+
+# Jupyter notebook checkpoints
+.ipynb_checkpoints/
+
+# Checkpoints / logs / outputs
+ckpt/
+runs/
+
+# Datasets
+datasets/
+
+# System files
+.DS_Store/
+
+# AGENTS.md
+AGENTS.md
