@@ -4,6 +4,7 @@ import torch
 import torch.nn as nn
 from tqdm import tqdm
 from model.IMGNet import IMGNet,IMGNet4VLM, build_optimizer_and_scheduler
+from transformers import get_linear_schedule_with_warmup
 from util.data_util import load_i3d_video_features,load_internvideo_features,load_video_clip_sf_features, save_json, load_json, load_audio_features,fix_json
 from util.data_gen import gen_or_load_dataset
 from util.data_gen_iv2 import gen_or_load_dataset_iv2
@@ -146,7 +147,8 @@ else:
 set_th_config(configs.seed)
 
 exp_up=ExpUp(num_loops=configs.warm_epoch)
-p_up=ExpUp(num_loops=10)
+# 기존 p_warm 가속은 사용하지 않고, 단계별 고정값을 사용할 예정
+# p_up=ExpUp(num_loops=10)
 
 if configs.visual_features=="iv2":
     dataset = gen_or_load_dataset_iv2(configs,new_json,old_json)
@@ -188,7 +190,43 @@ if configs.mode.lower() == 'train':
         model = IMGNet(configs=configs, word_vectors=dataset['word_vector']).to(device)
     else:
         model = IMGNet4VLM(configs=configs, word_vectors=dataset['word_vector']).to(device)
-    optimizer, scheduler = build_optimizer_and_scheduler(model, configs=configs) # warm_up and weight_reduce are related to num_train_steps
+    # 학습 단계(Stage) 별로 optimizer/scheduler를 재구성하기 위해 팩토리 함수를 정의
+    def _named_params_excluding_pp(m):
+        return [(n, p) for n, p in m.named_parameters() if not n.startswith('PPmodule.')]
+
+    def _named_params_only_pp(m):
+        return [(n, p) for n, p in m.named_parameters() if n.startswith('PPmodule.')]
+
+    def _set_requires_grad(named_params, flag: bool):
+        for _, p in named_params:
+            p.requires_grad = flag
+
+    def _build_optimizer_and_scheduler_from_named(named_params, total_steps):
+        no_decay = ['bias', 'layer_norm', 'LayerNorm']
+        params = [p for _, p in named_params]
+        names = [n for n, _ in named_params]
+        grouped = [
+            {
+                'params': [p for n, p in named_params if not any(nd in n for nd in no_decay)],
+                'weight_decay': 0.01
+            },
+            {
+                'params': [p for n, p in named_params if any(nd in n for nd in no_decay)],
+                'weight_decay': 0.0
+            },
+        ]
+        optimizer = torch.optim.AdamW(grouped, lr=configs.init_lr)
+        # 남은 step 수 기준으로 scheduler 재구성
+        warmup_steps = int(total_steps * configs.warmup_proportion)
+        scheduler = get_linear_schedule_with_warmup(optimizer, warmup_steps, total_steps)
+        return optimizer, scheduler
+
+    # Stage 1 시작 전: PPModule 제외한 파라미터만 포함하는 optimizer/scheduler 구성
+    remaining_steps = len(train_loader) * configs.epochs
+    np_ex_pp = _named_params_excluding_pp(model)
+    _set_requires_grad(np_ex_pp, True)
+    _set_requires_grad(_named_params_only_pp(model), False)
+    optimizer, scheduler = _build_optimizer_and_scheduler_from_named(np_ex_pp, remaining_steps)
     # start training
     best_r1i7 = -1.0
     score_writer = open(os.path.join(model_dir, "eval_results.txt"), mode="w", encoding="utf-8")
@@ -198,7 +236,47 @@ if configs.mode.lower() == 'train':
     global_step = 0
 
 
+    # 학습 단계 정의
+    # Stage 1: epoch [0, 29]  -> PPModule 미사용(0.5 고정), PPModule은 업데이트 금지
+    # Stage 2: epoch [30, 59] -> PPModule만 학습, 나머지 Frozen, PPModule 사용(p_warm=1.0)
+    # Stage 3: epoch [60, 99] -> 전체 Unfreeze, End-to-End, PPModule 사용(p_warm=1.0)
+
+    def _get_stage(ep):
+        if ep < 30:
+            return 1
+        elif ep < 60:
+            return 2
+        else:
+            return 3
+
+    current_stage = None
+
     for epoch in range(configs.epochs):
+        stage = _get_stage(epoch)
+        if stage != current_stage:
+            # Stage 전환 시 freeze/unfreeze 및 optimizer/scheduler 재구성
+            remaining_steps = (configs.epochs - epoch) * len(train_loader)
+            if stage == 1:
+                # PPModule 제외, 나머지 학습
+                np_ex_pp = _named_params_excluding_pp(model)
+                _set_requires_grad(np_ex_pp, True)
+                _set_requires_grad(_named_params_only_pp(model), False)
+                optimizer, scheduler = _build_optimizer_and_scheduler_from_named(np_ex_pp, remaining_steps)
+                print(f"[Stage 1] Epoch {epoch+1}: PPModule 제외 모든 모듈 학습, fusion=0.5 고정")
+            elif stage == 2:
+                # PPModule만 학습
+                only_pp = _named_params_only_pp(model)
+                _set_requires_grad(_named_params_excluding_pp(model), False)
+                _set_requires_grad(only_pp, True)
+                optimizer, scheduler = _build_optimizer_and_scheduler_from_named(only_pp, remaining_steps)
+                print(f"[Stage 2] Epoch {epoch+1}: PPModule만 학습, 다른 모듈 Frozen")
+            else:
+                # 전체 Unfreeze
+                all_params = list(model.named_parameters())
+                _set_requires_grad(all_params, True)
+                optimizer, scheduler = _build_optimizer_and_scheduler_from_named(all_params, remaining_steps)
+                print(f"[Stage 3] Epoch {epoch+1}: 전체 Unfreeze, End-to-End 학습")
+            current_stage = stage
         model.train()
         sum_av_loss=0
         sum_a_loss=0
@@ -206,7 +284,8 @@ if configs.mode.lower() == 'train':
         sum_kl_loss=0
         sum_valid=0
         warm = exp_up.get_value(epoch)
-        p_warm = p_up.get_value(epoch)
+        # 단계별 p_warm 고정 (Stage1: 0.0, Stage2/3: 1.0)
+        p_warm = 0.0 if stage == 1 else 1.0
         for data in tqdm(train_loader, total=num_train_batches, desc='Epoch %3d / %3d' % (epoch + 1, configs.epochs)):
             # len(train_loader) batches
             global_step += 1
