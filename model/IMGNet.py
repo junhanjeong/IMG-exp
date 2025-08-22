@@ -137,15 +137,6 @@ class IMGNet(nn.Module):
         return self.predictor_v.extract_index(start_logits=start_logits, end_logits=end_logits)
     
 
-    def compute_ga_loss(self,v1,v2,p,th,tmp):
-        label = torch.exp(v2/tmp) / (torch.exp(v1/tmp)+torch.exp(v2/tmp))
-        boola = (label>th).int()
-        label = label*boola
-        label[label>(1-th)]=1
-
-        return F.binary_cross_entropy(p,label),label,boola
-
-
     def compute_loss(self, start_logits, end_logits, start_labels, end_labels):
         return self.predictor_v.compute_cross_entropy_loss(start_logits=start_logits, end_logits=end_logits,
                                                          start_labels=start_labels, end_labels=end_labels)
@@ -306,15 +297,6 @@ class IMGNet4VLM(nn.Module):
     def extract_index(self, start_logits, end_logits):
         return self.predictor_v.extract_index(start_logits=start_logits, end_logits=end_logits)
     
-
-    def compute_ga_loss(self,v1,v2,p,th,tmp):
-        label = torch.exp(v2/tmp) / (torch.exp(v1/tmp)+torch.exp(v2/tmp))
-        boola = (label>th).int()
-        label = label*boola
-        label[label>(1-th)]=1
-
-        return F.binary_cross_entropy(p,label),label,boola
-
 
     def compute_loss(self, start_logits, end_logits, start_labels, end_labels):
         return self.predictor_v.compute_cross_entropy_loss(start_logits=start_logits, end_logits=end_logits,

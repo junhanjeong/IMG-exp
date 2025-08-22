@@ -200,7 +200,6 @@ if configs.mode.lower() == 'train':
 
     for epoch in range(configs.epochs):
         model.train()
-        sum_ga_loss=0
         sum_av_loss=0
         sum_a_loss=0
         sum_v_loss=0
@@ -255,19 +254,14 @@ if configs.mode.lower() == 'train':
             sum_av_loss+=loc_loss_av.mean().item()
 
    
-            ga_loss,labela,boola = model.compute_ga_loss(loc_loss_a.detach(),loc_loss_v.detach(),param_a,configs.our_loss_th,configs.tmp)
-
-            valid=torch.sum(boola)
-
-            sum_valid=sum_valid+labela.shape[0]-valid
-
-            total_loss =  loc_loss_av.mean()+ loc_loss_v.mean() + torch.sum(boola*loc_loss_a)/(valid+1e-6) # location loss
-            total_loss += configs.sa_lamb * (torch.sum(boola*as_loss)+avs_loss.sum()+vs_loss.sum())  # saliency loss
-            total_loss += configs.kl_lamb * warm *(torch.sum(boola*kl_loss1)/(valid+1e-6)+kl_loss2.mean()) # kl loss
-            total_loss += configs.ia_lamb * ga_loss             # Importantn-Aware Module loss 
+            # pseudo label 기반 학습 제거: bool 마스크 및 ga_loss 사용 제거
+            # 위치 손실은 세 브랜치 모두 평균으로 계산
+            total_loss = loc_loss_av.mean() + loc_loss_v.mean() + loc_loss_a.mean()
+            # saliency 손실 및 KL 손실은 전체 평균으로 계산
+            total_loss += configs.sa_lamb * (as_loss.mean() + avs_loss.mean() + vs_loss.mean())
+            total_loss += configs.kl_lamb * warm * (kl_loss1.mean() + kl_loss2.mean())
             optimizer.zero_grad()
             total_loss.backward()
-            sum_ga_loss=sum_ga_loss+ga_loss.item()
             
             nn.utils.clip_grad_norm_(model.parameters(), configs.clip_norm)
             optimizer.step()
@@ -279,7 +273,7 @@ if configs.mode.lower() == 'train':
                     tb_writer.add_scalar('v loss',sum_v_loss/num_train_batches,epoch)
                     tb_writer.add_scalar('a loss',sum_a_loss/num_train_batches,epoch)
                     tb_writer.add_scalar('kl loss',sum_kl_loss/num_train_batches,epoch)
-                    tb_writer.add_scalar('ga loss',sum_ga_loss/num_train_batches,epoch)
+                    # 'ga loss' 로깅 제거 (pseudo label 학습 제거)
                 else:
                     eval_period+=num_train_batches
                 model.eval()
