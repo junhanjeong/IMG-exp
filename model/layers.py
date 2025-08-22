@@ -151,81 +151,13 @@ class SlotAttention(nn.Module):
 
 
 class ParameterPredictor(nn.Module):
-    def __init__(self, dim):
-        super(ParameterPredictor, self).__init__()
-        self.pred_proj=nn.Linear(2 * dim,1)
-
-        self.weighted_poolv = WeightedPool(dim=dim)
-        self.weighted_poola = WeightedPool(dim=dim)
-        # self.cls_v = nn.Parameter(torch.zeros(1, 1, dim),requires_grad=True)
-        # self.cls_a = nn.Parameter(torch.zeros(1, 1, dim),requires_grad=True)
-        # self.attention_blockv = GlobalAttention(idim=dim,
-        #                                      odim=dim,
-        #                                      nheads=1,
-        #                                      dp=0.1)
-        # self.attention_blocka = GlobalAttention(idim=dim,
-        #                                      odim=dim,
-        #                                      nheads=1,
-        #                                      dp=0.1)
-        # self.attention_blockv2 = GlobalAttention(idim=dim,
-        #                                      odim=dim,
-        #                                      nheads=1,
-        #                                      dp=0.1)
-        # self.attention_blocka2 = GlobalAttention(idim=dim,
-        #                                      odim=dim,
-        #                                      nheads=1,
-        #                                      dp=0.1)
-        # self.attention_blocka =  MultiHeadAttentionBlock(dim=dim, num_heads=8, drop_rate=0.2)
-        # self.attention_blockv =  MultiHeadAttentionBlock(dim=dim, num_heads=8, drop_rate=0.2)
-
-    def forward(self, video_features,audio_features,va_mask,p_warm):
-        audio_features = self.weighted_poola(audio_features,va_mask)
-        video_features = self.weighted_poolv(video_features,va_mask)
-        # print(audio_features.shape)
-        # exit(0)
-        # print(audio_features.shape)
-        # print(video_features.shape)
-        # B=video_features.shape[0]
-        # audio_features,_=self.attention_blocka(audio_features,va_mask)
-        # video_features,_=self.attention_blockv(video_features,va_mask)
-        # audio_features = get_mean_feature(audio_features,va_mask)
-        # video_features = get_mean_feature(video_features,va_mask)
-        # audio_features=torch.cat((self.cls_a.repeat(B,1,1),audio_features),dim=1)
-        # video_features=torch.cat((self.cls_v.repeat(B,1,1),video_features),dim=1)
-        # add_mask=torch.ones((B,1),dtype=torch.float32).to(audio_features.device)
-        # va_mask=torch.cat((add_mask,va_mask),dim=-1)
-        # audio_features,_ = self.attention_blocka(audio_features,mask=va_mask)
-        # video_features,_ = self.attention_blockv(video_features,mask=va_mask)
-        # audio_features,_ = self.attention_blocka2(audio_features,mask=va_mask)
-        # video_features,_ = self.attention_blockv2(video_features,mask=va_mask)
-
-        # audio_features = get_mean_feature(audio_features,va_mask)
-        # video_features = get_mean_feature(video_features,va_mask)
-
-        fuse = torch.cat([audio_features,video_features],dim=-1)
-        global_audio=nn.Sigmoid()(self.pred_proj(fuse)).unsqueeze(-1)
-        
-
-        true_global=0.5*(1-p_warm)+p_warm*global_audio
-
-        return true_global,global_audio
+    pass
 
 
 
 
 class ParameterFusion(nn.Module):
-    def __init__(self, dim):
-        super(ParameterFusion, self).__init__()
-        self.layer_norm1 = nn.LayerNorm(dim, eps=1e-6)
-        self.layer_norm2 = nn.LayerNorm(dim, eps=1e-6)
-    
-    def forward(self, video_features,audio_features,ap,mask):
-            
-        fusion = (1-ap)*self.layer_norm1(video_features)+ap*self.layer_norm2(audio_features)
-        
-
-        
-        return fusion
+    pass
 
 
 
@@ -979,61 +911,9 @@ class ConditionedPredictor(nn.Module):
         return KD_loss
 
 class LocalAudioFusion(nn.Module):
-    def __init__(self, dim,num_heads,  drop_rate=0.0):
-        super(LocalAudioFusion, self).__init__()  
-        self.conv_blocka = nn.ModuleList([nn.Conv1d(in_channels=dim, out_channels=dim, kernel_size=i, groups=dim,padding=i//2, bias=True) for i in range(1,7,2)])
-        self.conv_blockv = nn.ModuleList([nn.Conv1d(in_channels=dim, out_channels=dim, kernel_size=i, groups=dim,padding=i//2, bias=True) for i in range(1,7,2)])
-        
-        self.downsamplea=DownSample(in_dim =dim*3,out_dim=dim,drop_rate=drop_rate)
-        self.downsamplev=DownSample(in_dim =dim*3,out_dim=dim,drop_rate=drop_rate)
-
-        # self.cross_transformer_a =  CrossMultiHeadAttentionBlock(dim=dim, num_heads=num_heads, drop_rate=drop_rate)
-        # self.cross_transformer_v =  CrossMultiHeadAttentionBlock(dim=dim, num_heads=num_heads, drop_rate=drop_rate)
-
-        self.fusion= ParameterFusion(dim=dim)
-
-    def forward(self, v,a,ap,va_mask):
-        la = a.transpose(1, 2)
-        la = [F.relu(conv_block(la)) for conv_block in self.conv_blocka]
-        la = torch.cat(la,1)
-        la = la.transpose(1, 2)
-        la = self.downsamplea(la)
-
-        lv = v.transpose(1, 2)
-        lv = [F.relu(conv_block(lv)) for conv_block in self.conv_blockv]
-        lv = torch.cat(lv,1)
-        lv = lv.transpose(1, 2)
-        lv = self.downsamplev(lv)
-
-        av = self.fusion(lv,la,ap,va_mask)
-
-        return av
+    pass
 class EventAudioFusion(nn.Module):
-    def __init__(self, dim,num_heads,event_num,slot_layers,  drop_rate=0.0):
-        super(EventAudioFusion, self).__init__()  
-        self.event_num=event_num
-        self.slot_attentiona =  SlotAttention(slot_layers, event_num, dim)
-        self.slot_attentionv =  SlotAttention(slot_layers, event_num, dim)
-
-        self.cross_transformer_a =  CrossMultiHeadAttentionBlock(dim=dim, num_heads=num_heads, drop_rate=drop_rate)
-        self.cross_transformer_v =  CrossMultiHeadAttentionBlock(dim=dim, num_heads=num_heads, drop_rate=drop_rate)
-        
-        self.fusion= ParameterFusion(dim=dim)
-
-
-    def forward(self, v,a,ap,va_mask):
-        
-        even_a = self.slot_attentiona(a, va_mask)
-        even_v = self.slot_attentionv(v, va_mask)
-
-        newa_mask=torch.ones(v.shape[0],self.event_num).to(va_mask.device)
-
-        na,_ = self.cross_transformer_a(a,even_a,va_mask.unsqueeze(1),newa_mask.unsqueeze(1))
-        nv,_ = self.cross_transformer_v(v,even_v,va_mask.unsqueeze(1),newa_mask.unsqueeze(1))
-
-        av=self.fusion(nv,na,ap,va_mask)
-        
-        return av
+    pass
 
 class Simple_GatedAttention(nn.Module):
     def __init__(self, embed_dim):
@@ -1073,81 +953,11 @@ class Simple_GatedAttention(nn.Module):
         return output
 
 class GlobalAudioFusion(nn.Module):
-    def __init__(self, dim,  num_heads,  drop_rate=0.0):
-        super(GlobalAudioFusion, self).__init__()  
-        self.global_audio = WeightedPool(dim = dim)
-        self.global_video = WeightedPool(dim = dim)
-
-        self.downsamplea=DownSample(in_dim=2*dim,out_dim=dim,drop_rate=drop_rate)
-        self.downsamplev=DownSample(in_dim=2*dim,out_dim=dim,drop_rate=drop_rate)
-        
-
-        self.fusion = ParameterFusion(dim=dim)
-
-
-        
-
-
-    def forward(self,v,a,ap,va_mask):
-        
-        ga = self.global_audio(a,va_mask).unsqueeze(1).expand(-1, v.shape[1], -1)
-        gv = self.global_video(v,va_mask).unsqueeze(1).expand(-1, v.shape[1], -1)
-
-        na = self.downsamplea(torch.cat([ga,a],dim=-1))
-        nv = self.downsamplev(torch.cat([gv,v],dim=-1))
-
-
-        av=self.fusion(nv,na,ap,va_mask)
-
-        return av
+    pass
 
 
 class MultiScaleFusion(nn.Module):
-    def __init__(self, dim,layers,  drop_rate=0.0):
-        super(MultiScaleFusion, self).__init__()
-
-        self.layers=layers
-
-        self.rnn1 = nn.GRU( 2*dim,dim//2,num_layers=self.layers,batch_first=True,bidirectional=True)
-        self.rnn2 = nn.GRU( 2*dim,dim//2,num_layers=self.layers,batch_first=True,bidirectional=True)
-        self.rnn3 = nn.GRU( 2*dim,dim//2,num_layers=self.layers,batch_first=True,bidirectional=True)
-
-        
-
-        self.rnn123 = nn.GRU( 3*dim,dim,num_layers=1,batch_first=True,bidirectional=True)
-        self.fusion=DownSample(in_dim =2*dim,out_dim=dim,drop_rate=drop_rate)
-
-
-    def forward(self, f1,f2,f3,v_mask):
-    
-        length=torch.sum(v_mask,dim=1).cpu().int()
-
-
-
-
-        f12=torch.cat([f1,f2],dim=-1)
-        f12=pack_padded_sequence(f12,length,batch_first=True,enforce_sorted=False)
-        f12,_ = self.rnn1(f12)
-        f12=pad_packed_sequence(f12,batch_first=True)[0]
-
-        f23=torch.cat([f2,f3],dim=-1)
-        f23=pack_padded_sequence(f23,length,batch_first=True,enforce_sorted=False)
-        f23,_ = self.rnn2(f23)
-        f23=pad_packed_sequence(f23,batch_first=True)[0]
-
-        f13=torch.cat([f1,f3],dim=-1)
-        f13=pack_padded_sequence(f13,length,batch_first=True,enforce_sorted=False)
-        f13,_ = self.rnn3(f13)
-        f13=pad_packed_sequence(f13,batch_first=True)[0]
-
-        f=torch.cat([f12,f23,f13],dim=-1)
-        f=pack_padded_sequence(f,length,batch_first=True,enforce_sorted=False)
-        f,_ = self.rnn123(f)
-        f=pad_packed_sequence(f,batch_first=True)[0]
-        f=self.fusion(f)
-
-
-        return f
+    pass
 
 class MultiScaleFusion2(nn.Module):
     def __init__(self, dim,layers,  drop_rate=0.0):
@@ -1168,4 +978,3 @@ class MultiScaleFusion2(nn.Module):
         f=pad_packed_sequence(f,batch_first=True)[0]
         # f=self.fusion(f)
         return f
-

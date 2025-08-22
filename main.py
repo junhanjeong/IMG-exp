@@ -14,7 +14,7 @@ import numpy as np
 import faulthandler
 from IPython import embed
 from torch.utils.tensorboard import SummaryWriter
-from warm_up import ExpUp
+# audio-only: warm-up 스케줄러 미사용
 
 
 faulthandler.enable()
@@ -59,15 +59,7 @@ parser.add_argument('--model_name', type=str, default='IMG', help='model name')
 parser.add_argument('--suffix', type=str, default=None, help='set to the last `_xxx` in ckpt repo to eval results')
 parser.add_argument('--constractive', type=bool, default=False, help='consloss')
 parser.add_argument('--cons_lamb', type=float, default=1, help='consloss')
-parser.add_argument('--event_num', type=int, default=3, help='event num')
-parser.add_argument('--warm_epoch', type=int, default=20, help='loc loss weight')
-parser.add_argument('--layers', type=int, default=3, help='rnn layers')
-parser.add_argument('--our_loss_th', type=float, default=0.2, help='thershold')
-parser.add_argument('--tmp', type=float, default=3, help='temperture')
-parser.add_argument('--ia_lamb', type=int, default=5, help='Important-Aware lamb')
 parser.add_argument('--sa_lamb', type=float, default=0.5, help='saliency lamb')
-parser.add_argument('--kl_lamb', type=float, default=10, help='KD lamb')
-parser.add_argument('--slot_layers', type=int, default=3, help='slotAtt layers')
 parser.add_argument('--max_n', type=int, default=2, help='saliency num')
 configs = parser.parse_args()
 
@@ -145,8 +137,7 @@ else:
 
 set_th_config(configs.seed)
 
-exp_up=ExpUp(num_loops=configs.warm_epoch)
-p_up=ExpUp(num_loops=10)
+# audio-only에서는 warm-up 파라미터 불필요
 
 if configs.visual_features=="iv2":
     dataset = gen_or_load_dataset_iv2(configs,new_json,old_json)
@@ -192,22 +183,15 @@ if configs.mode.lower() == 'train':
     # start training
     best_r1i7 = -1.0
     score_writer = open(os.path.join(model_dir, "eval_results.txt"), mode="w", encoding="utf-8")
-    score_writera = open(os.path.join(model_dir, "eval_resultsa.txt"), mode="w", encoding="utf-8")
-    score_writerv = open(os.path.join(model_dir, "eval_resultsv.txt"), mode="w", encoding="utf-8")
+    # audio-only: audio 결과만 기록
     print('start training...', flush=True)
     global_step = 0
 
 
     for epoch in range(configs.epochs):
         model.train()
-        sum_ga_loss=0
-        sum_av_loss=0
         sum_a_loss=0
-        sum_v_loss=0
-        sum_kl_loss=0
-        sum_valid=0
-        warm = exp_up.get_value(epoch)
-        p_warm = p_up.get_value(epoch)
+        sum_sal_loss=0
         for data in tqdm(train_loader, total=num_train_batches, desc='Epoch %3d / %3d' % (epoch + 1, configs.epochs)):
             # len(train_loader) batches
             global_step += 1
@@ -228,46 +212,19 @@ if configs.mode.lower() == 'train':
             if tfeats!=None:
                 tfeats, tfeat_lens = tfeats.to(device), tfeat_lens.to(device)
                 text_mask = convert_length_to_mask(tfeat_lens).to(device)
-                start_logits_av, end_logits_av,start_logits_v, end_logits_v,start_logits_a, end_logits_a,v_score,a_score,av_score,param_a = \
-                    model(vfeats, video_mask, afeats,tfeats, text_mask,p_warm)
+                start_logits_a, end_logits_a, a_score = model(vfeats, video_mask, afeats, tfeats, text_mask)
             else:
-                start_logits_av, end_logits_av,start_logits_v, end_logits_v,start_logits_a, end_logits_a,v_score,a_score,av_score,param_a = \
-                    model(word_ids, char_ids, vfeats, video_mask, afeats, query_mask,p_warm)
+                start_logits_a, end_logits_a, a_score = model(word_ids, char_ids, vfeats, video_mask, afeats, query_mask)
 
-            loc_loss_av = model.compute_loss(start_logits_av, end_logits_av, s_labels, e_labels)
-            loc_loss_v = model.compute_loss(start_logits_v, end_logits_v, s_labels, e_labels)
             loc_loss_a = model.compute_loss(start_logits_a, end_logits_a, s_labels, e_labels)
-
-
-            vs_loss = model.compute_score_loss(v_score,pos,neg)
             as_loss = model.compute_score_loss(a_score,pos,neg)
-            avs_loss = model.compute_score_loss(av_score,pos,neg)
 
-            kl_loss1 = model.compute_distill_loss(start_logits_a, end_logits_a,start_logits_av, end_logits_av)
-            kl_loss2 = model.compute_distill_loss(start_logits_v, end_logits_v,start_logits_av, end_logits_av)
-
-            sum_kl_loss+=kl_loss1.mean().item()+kl_loss2.mean().item()
-
-
-
-            sum_v_loss+=loc_loss_v.mean().item()
             sum_a_loss+=loc_loss_a.mean().item()
-            sum_av_loss+=loc_loss_av.mean().item()
+            sum_sal_loss+=as_loss.mean().item()
 
-   
-            ga_loss,labela,boola = model.compute_ga_loss(loc_loss_a.detach(),loc_loss_v.detach(),param_a,configs.our_loss_th,configs.tmp)
-
-            valid=torch.sum(boola)
-
-            sum_valid=sum_valid+labela.shape[0]-valid
-
-            total_loss =  loc_loss_av.mean()+ loc_loss_v.mean() + torch.sum(boola*loc_loss_a)/(valid+1e-6) # location loss
-            total_loss += configs.sa_lamb * (torch.sum(boola*as_loss)+avs_loss.sum()+vs_loss.sum())  # saliency loss
-            total_loss += configs.kl_lamb * warm *(torch.sum(boola*kl_loss1)/(valid+1e-6)+kl_loss2.mean()) # kl loss
-            total_loss += configs.ia_lamb * ga_loss             # Importantn-Aware Module loss 
+            total_loss = loc_loss_a.mean() + configs.sa_lamb * as_loss.mean()
             optimizer.zero_grad()
             total_loss.backward()
-            sum_ga_loss=sum_ga_loss+ga_loss.item()
             
             nn.utils.clip_grad_norm_(model.parameters(), configs.clip_norm)
             optimizer.step()
@@ -275,24 +232,17 @@ if configs.mode.lower() == 'train':
             
             if global_step % eval_period == 0 or global_step % num_train_batches == 0:
                 if global_step % num_train_batches == 0:
-                    tb_writer.add_scalar('av loss',sum_av_loss/num_train_batches,epoch)
-                    tb_writer.add_scalar('v loss',sum_v_loss/num_train_batches,epoch)
-                    tb_writer.add_scalar('a loss',sum_a_loss/num_train_batches,epoch)
-                    tb_writer.add_scalar('kl loss',sum_kl_loss/num_train_batches,epoch)
-                    tb_writer.add_scalar('ga loss',sum_ga_loss/num_train_batches,epoch)
+                    tb_writer.add_scalar('a loc loss',sum_a_loss/num_train_batches,epoch)
+                    tb_writer.add_scalar('a sal loss',sum_sal_loss/num_train_batches,epoch)
                 else:
                     eval_period+=num_train_batches
                 model.eval()
-                r1i3, r1i5, r1i7, mi, score_str,score_stra ,score_strv = eval_test(model=model, data_loader=test_loader, device=device,
+                r1i3, r1i5, r1i7, mi, score_str = eval_test(model=model, data_loader=test_loader, device=device,
                                                             mode='test', epoch=epoch + 1, global_step=global_step,configs=configs)
-                print('\nEpoch: %2d | Step: %5d | r1i3: %.2f | r1i5: %.2f | r1i7: %.2f | mIoU: %.2f' % (
+                print('\nEpoch: %2d | Step: %5d | (audio) r1i3: %.2f | r1i5: %.2f | r1i7: %.2f | mIoU: %.2f' % (
                     epoch + 1, global_step, r1i3, r1i5, r1i7, mi), flush=True)
                 score_writer.write(score_str)
                 score_writer.flush()
-                score_writera.write(score_stra)
-                score_writera.flush()
-                score_writerv.write(score_strv)
-                score_writerv.flush()
                 if r1i7 >= best_r1i7:
                     best_r1i7 = r1i7
                     torch.save(model.state_dict(), os.path.join(model_dir, '{}_{}.t7'.format(configs.model_name,
@@ -301,8 +251,7 @@ if configs.mode.lower() == 'train':
                 model.train()          
 
     score_writer.close()
-    score_writera.close()
-    score_writerv.close()
+    
 elif configs.mode.lower() == 'test':
     # if configs.test_path != None:
     #     model_dir = configs.test_path

@@ -73,18 +73,8 @@ def calculate_iou(i0, i1):
 
 def eval_test(model, data_loader, device, mode='test', epoch=None, global_step=None, configs=None):
     ious = []
-    iousa=[]
-    iousv=[]
     rec = []
-    # lines=[]
-    count=0
-    count_v=0
-    sum_a=0
-    sum_v=0
-    # dic=dict()
-
     with torch.no_grad():
-        result_line=[]
         for idx, (records, vfeats, vfeat_lens, afeats,tfeats, tfeat_lens, word_ids, char_ids, s_labels, e_labels ) in tqdm(
                 enumerate(data_loader), total=len(data_loader), desc='evaluate {}'.format(mode)):
             # prepare features
@@ -94,58 +84,25 @@ def eval_test(model, data_loader, device, mode='test', epoch=None, global_step=N
             # generate mask
             query_mask = (torch.zeros_like(word_ids) != word_ids).float().to(device)
             video_mask = convert_length_to_mask(vfeat_lens).to(device)
-            
             s_labels, e_labels = s_labels.to(device), e_labels.to(device)
             if tfeats==None:
-                start_logits_av, end_logits_av,start_logits_v, end_logits_v,start_logits_a, end_logits_a,v_score,a_score,av_score,parama = model(word_ids, char_ids, vfeats, video_mask, afeats,query_mask,1)
+                start_logits_a, end_logits_a, _ = model(word_ids, char_ids, vfeats, video_mask, afeats,query_mask)
             else:
                 tfeats, tfeat_lens = tfeats.to(device), tfeat_lens.to(device)
                 text_mask = convert_length_to_mask(tfeat_lens).to(device)
-                start_logits_av, end_logits_av,start_logits_v, end_logits_v,start_logits_a, end_logits_a,v_score,a_score,av_score,parama = model(vfeats, video_mask, afeats,tfeats, text_mask,1)
-    
+                start_logits_a, end_logits_a, _ = model(vfeats, video_mask, afeats,tfeats, text_mask)
 
-            count+=start_logits_av.shape[0]
-
-            start_logits = start_logits_av
-            end_logits = end_logits_av
-
-            start_logitsa = start_logits_a
-            end_logitsa = end_logits_a
-
-            start_logitsv = start_logits_v
-            end_logitsv = end_logits_v
-
-            start_indices, end_indices = model.extract_index(start_logits, end_logits)
-            start_indices = start_indices.cpu().numpy()
-            end_indices = end_indices.cpu().numpy()
-            
-            start_indicesa, end_indicesa = model.extract_index(start_logitsa, end_logitsa)
+            start_indicesa, end_indicesa = model.extract_index(start_logits_a, end_logits_a)
             start_indicesa = start_indicesa.cpu().numpy()
             end_indicesa = end_indicesa.cpu().numpy()
-
-            start_indicesv, end_indicesv = model.extract_index(start_logitsv, end_logitsv)
-            start_indicesv = start_indicesv.cpu().numpy()
-            end_indicesv = end_indicesv.cpu().numpy()
             
-            for record, start_index, end_index,start_indexa, end_indexa,start_indexv, end_indexv in zip(records, start_indices, end_indices, start_indicesa, end_indicesa, start_indicesv, end_indicesv):
-                
-                start_time, end_time = index_to_time(start_index, end_index, record["v_len"], record["duration"])
-                iou = calculate_iou(i0=[start_time, end_time], i1=[record["s_time"], record["e_time"]])
-
+            for record, start_indexa, end_indexa in zip(records, start_indicesa, end_indicesa):
                 start_timea, end_timea = index_to_time(start_indexa, end_indexa, record["v_len"], record["duration"])
                 ioua = calculate_iou(i0=[start_timea, end_timea], i1=[record["s_time"], record["e_time"]])
-
-                start_timev, end_timev = index_to_time(start_indexv, end_indexv, record["v_len"], record["duration"])
-                iouv = calculate_iou(i0=[start_timev, end_timev], i1=[record["s_time"], record["e_time"]])
-
-                
-                ious.append(iou)
+                ious.append(ioua)
                 rec.append(record.copy())
-                iousa.append(ioua)
-                iousv.append(iouv)
-
-                rec[-1]['v_pre_s'] = start_time
-                rec[-1]['v_pre_e'] = end_time
+                rec[-1]['a_pre_s'] = start_timea
+                rec[-1]['a_pre_e'] = end_timea
 
     if configs != None and configs.save_predictions != None:
         with open(configs.save_predictions, 'wb') as f:
@@ -156,35 +113,13 @@ def eval_test(model, data_loader, device, mode='test', epoch=None, global_step=N
     r1i7 = calculate_iou_accuracy(ious, threshold=0.7)
     mi = np.mean(ious) * 100.0
 
-    r1i3a = calculate_iou_accuracy(iousa, threshold=0.3)
-    r1i5a = calculate_iou_accuracy(iousa, threshold=0.5)
-    r1i7a = calculate_iou_accuracy(iousa, threshold=0.7)
-    mia = np.mean(iousa) * 100.0
-
-    r1i3v = calculate_iou_accuracy(iousv, threshold=0.3)
-    r1i5v = calculate_iou_accuracy(iousv, threshold=0.5)
-    r1i7v = calculate_iou_accuracy(iousv, threshold=0.7)
-    miv = np.mean(iousv) * 100.0
-
-    score_str = "Epoch {}, Step {}:\n".format(epoch, global_step)
+    score_str = "Epoch {}, Step {} (audio):\n".format(epoch, global_step)
     score_str += "Rank@1, IoU=0.3: {:.2f}\t".format(r1i3)
     score_str += "Rank@1, IoU=0.5: {:.2f}\t".format(r1i5)
     score_str += "Rank@1, IoU=0.7: {:.2f}\t".format(r1i7)
     score_str += "mean IoU: {:.2f}\n".format(mi)
 
-    score_stra = "Epoch {}, Step {}:\n".format(epoch, global_step)
-    score_stra += "Rank@1, IoU=0.3: {:.2f}\t".format(r1i3a)
-    score_stra += "Rank@1, IoU=0.5: {:.2f}\t".format(r1i5a)
-    score_stra += "Rank@1, IoU=0.7: {:.2f}\t".format(r1i7a)
-    score_stra += "mean IoU: {:.2f}\n".format(mia)
-
-    score_strv = "Epoch {}, Step {}:\n".format(epoch, global_step)
-    score_strv += "Rank@1, IoU=0.3: {:.2f}\t".format(r1i3v)
-    score_strv += "Rank@1, IoU=0.5: {:.2f}\t".format(r1i5v)
-    score_strv += "Rank@1, IoU=0.7: {:.2f}\t".format(r1i7v)
-    score_strv += "mean IoU: {:.2f}\n".format(miv)
-
-    return r1i3, r1i5, r1i7, mi, score_str, score_stra, score_strv
+    return r1i3, r1i5, r1i7, mi, score_str
 
 def grader(start_logits_av, end_logits_av, \
         start_logits_v, end_logits_v, \
@@ -212,4 +147,3 @@ def grader(start_logits_av, end_logits_av, \
         rho[i] = torch.sigmoid(torch.log((s_av[i] + eps) / (s_v[i] + eps)))
     
     return rho, s_av, s_v
-
